@@ -254,6 +254,60 @@ class ApplyGateTests(WorkingDirectoryTestCase):
         open_request.assert_called_once()
         self.assertEqual(output.read_bytes(), b"[]")
 
+    def test_documented_read_only_post_is_sent_without_apply(self) -> None:
+        os.environ[open_cloud_request.API_KEY_ENV] = "env-key"
+        body = self.directory / "query.json"
+        body.write_text("{}", encoding="utf-8")
+        cases = (
+            ("https://apis.roblox.com/analytics-query-api/v1/universes/123/metrics", "universe.analytics:read"),
+            ("https://apis.roblox.com/toolbox-service/v2/assets:search", "creator-store-product:read"),
+        )
+        for url, scope in cases:
+            with self.subTest(url=url), mock.patch.object(
+                open_cloud_request, "open_request", return_value=FakeResponse(b"{}")
+            ) as open_request, mock.patch.object(open_cloud_request.sys, "stderr", io.StringIO()):
+                status = open_cloud_request.request_command(
+                    request_args(
+                        url=url,
+                        required_scope=[scope],
+                        data_file=str(body),
+                        content_type="application/json",
+                        output=str(self.directory / "response.json"),
+                    )
+                )
+
+                self.assertEqual(status, 0)
+                open_request.assert_called_once()
+
+    def test_post_beside_a_read_only_path_still_needs_apply(self) -> None:
+        stdout = io.StringIO()
+        args = request_args(url="https://apis.roblox.com/analytics-query-api/v1/universes/123/metrics/extra")
+        with mock.patch.object(open_cloud_request, "open_request") as open_request, mock.patch.object(
+            open_cloud_request.sys, "stdout", stdout
+        ):
+            status = open_cloud_request.request_command(args)
+
+        self.assertEqual(status, 0)
+        open_request.assert_not_called()
+        self.assertFalse(json.loads(stdout.getvalue())["applied"])
+
+    def test_apply_on_a_read_is_rejected_without_sending(self) -> None:
+        os.environ[open_cloud_request.API_KEY_ENV] = "env-key"
+        cases = (
+            request_args(method="GET", required_scope=["developer-product:read"], apply=True),
+            request_args(url="https://apis.roblox.com/toolbox-service/v2/assets:search", apply=True),
+        )
+        for args in cases:
+            stderr = io.StringIO()
+            with self.subTest(method=args.method), mock.patch.object(
+                open_cloud_request, "open_request"
+            ) as open_request, mock.patch.object(open_cloud_request.sys, "stderr", stderr):
+                status = open_cloud_request.request_command(args)
+
+                self.assertEqual(status, 1)
+                open_request.assert_not_called()
+                self.assertIn("without --apply", json.loads(stderr.getvalue())["message"])
+
 
 class IntrospectTests(WorkingDirectoryTestCase):
     def test_key_travels_only_in_the_body_and_is_redacted_from_the_response(self) -> None:
