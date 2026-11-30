@@ -26,6 +26,12 @@ ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 MAX_ERROR_BODY_BYTES = 1_048_576
 USER_AGENT = "roblox-open-cloud-skill/1"
 DOTENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
+# Documented side-effect-free non-GET operations (only `:read` scopes in the official OpenAPI document).
+# They are sent without --apply like GET; extend only after checking the documented effect.
+READ_ONLY_OPERATIONS = (
+    ("POST", re.compile(r"/analytics-query-api/v1/universes/\d+/metrics")),
+    ("POST", re.compile(r"/toolbox-service/v2/assets:search")),
+)
 
 
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -352,6 +358,13 @@ def dry_run_plan(
     }
 
 
+def is_read_only(method: str, url: str) -> bool:
+    if method == "GET":
+        return True
+    path = urllib.parse.urlsplit(url).path
+    return any(method == known and pattern.fullmatch(path) for known, pattern in READ_ONLY_OPERATIONS)
+
+
 def request_command(args: argparse.Namespace) -> int:
     try:
         method = args.method.upper()
@@ -361,11 +374,15 @@ def request_command(args: argparse.Namespace) -> int:
         body, content_type = read_request_body(args)
         if body is not None and method == "GET":
             raise ValueError("GET requests cannot include a body")
+        read_only = is_read_only(method, url)
+        if read_only and args.apply:
+            # --apply only gates mutations; on a read it would stop for approval for nothing.
+            raise ValueError(f"{method} {urllib.parse.urlsplit(url).path} only reads; rerun without --apply")
     except (OSError, ValueError) as error:
         return report_local_error(args.method, args.url, error)
 
     key, _ = credential()
-    if method != "GET" and not args.apply:
+    if not read_only and not args.apply:
         emit_json(dry_run_plan(args, method, url, body, content_type, key is not None))
         return 0
     if key is None:
@@ -440,7 +457,7 @@ def build_parser() -> argparse.ArgumentParser:
     request_parser.add_argument(
         "--apply",
         action="store_true",
-        help="Send a non-GET request; without it the request is only validated and printed",
+        help="Send a mutation; reads (GET and documented read-only operations) are sent without it and reject it",
     )
     request_parser.add_argument("--accept", default="application/json")
     request_parser.add_argument("--output")

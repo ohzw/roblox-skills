@@ -32,7 +32,7 @@ npx skills add ohzw/roblox-skills --skill roblox-open-cloud
 
 ### roblox-open-cloud credentials and mutations
 
-The request helper reads `ROBLOX_OPEN_CLOUD_API_KEY` from its process environment, or from the `.env` file in the directory it runs in. Keep `.env` git-ignored and let only the helper read it. Requests other than `GET` print a plan and send nothing until `--apply` is passed; `introspect` shows the configured key's scopes and status.
+The request helper reads `ROBLOX_OPEN_CLOUD_API_KEY` from its process environment, or from the `.env` file in the directory it runs in. Keep `.env` git-ignored and let only the helper read it. Mutations print a plan and send nothing until `--apply` is passed; reads (`GET` and a short list of documented read-only `POST` queries) are sent without it and reject it. `introspect` shows the configured key's scopes and status.
 
 ## Local Development
 
